@@ -21,6 +21,10 @@ SAMPLE_SMS_BODY = (
 def test_api_health_and_admin_auth(make_settings):
     cfg_no_key = make_settings(ADMIN_API_KEY=None)
     with TestClient(create_app(cfg_no_key)) as client:
+        r_ping = client.get("/ping")
+        assert r_ping.status_code == 200
+        assert r_ping.json()["status"] == "ok"
+
         r = client.get("/health")
         assert r.status_code == 200
         assert r.json()["database"] == "connected"

@@ -135,6 +135,13 @@ class SmsForwarderPayload(BaseModel):
         return int(float(value))
 
 
+@router.get("/ping")
+def ping(request: Request) -> dict[str, Any]:
+    """Zero-DB liveness endpoint so external keep-alives do not wake serverless Neon compute."""
+    settings, _ = _deps(request)
+    return {"status": "ok", "bot_mode": settings.BOT_MODE}
+
+
 @router.get("/health")
 def health(request: Request) -> dict[str, Any]:
     """Liveness and database connectivity check."""

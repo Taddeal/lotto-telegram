@@ -63,8 +63,14 @@ def create_db_engine(database_url: str) -> Engine:
 
         return engine
 
+    pg_connect_args: dict = {}
+    if "postgresql+psycopg" in database_url and "-pooler" in database_url:
+        # Neon's -pooler runs PgBouncer in transaction pooling mode; disable psycopg prepared statements.
+        pg_connect_args["prepare_threshold"] = None
+
     return create_engine(
         database_url,
+        connect_args=pg_connect_args,
         pool_pre_ping=True,
         pool_recycle=300,
         future=True,
