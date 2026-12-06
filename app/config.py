@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     BOT_MODE: Literal["polling", "webhook", "disabled"] = "polling"
     TELEGRAM_ANNOUNCEMENT_CHANNEL_ID: Optional[str] = None
     TELEGRAM_WEBHOOK_URL: Optional[str] = None
+    RENDER_EXTERNAL_URL: Optional[str] = None
     TELEGRAM_WEBHOOK_SECRET: Optional[str] = None
 
     SMS_WEBHOOK_TOKEN: Optional[str] = None
@@ -83,6 +84,7 @@ class Settings(BaseSettings):
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_ANNOUNCEMENT_CHANNEL_ID",
         "TELEGRAM_WEBHOOK_URL",
+        "RENDER_EXTERNAL_URL",
         "TELEGRAM_WEBHOOK_SECRET",
         "SMS_WEBHOOK_TOKEN",
         "TELEBIRR_EXPECTED_RECEIVER_NAME",
@@ -175,7 +177,12 @@ class Settings(BaseSettings):
                 "TELEGRAM_BOT_TOKEN is required when BOT_MODE is 'polling' or 'webhook'"
             )
         if self.BOT_MODE == "webhook" and not self.TELEGRAM_WEBHOOK_URL:
-            raise ValueError("TELEGRAM_WEBHOOK_URL is required when BOT_MODE is 'webhook'")
+            if self.RENDER_EXTERNAL_URL:
+                self.TELEGRAM_WEBHOOK_URL = self.RENDER_EXTERNAL_URL
+            else:
+                raise ValueError(
+                    "TELEGRAM_WEBHOOK_URL is required when BOT_MODE is 'webhook'"
+                )
         return self
 
     def redacted_secrets(self) -> list[str]:

@@ -202,3 +202,15 @@ def test_credential_redaction_and_open_sms_dev_mode(make_settings):
         )
         assert r.status_code == 200
         assert r.json()["status"] == "ignored_sender"
+
+
+def test_render_external_url_fallback_and_multiple_sms_senders(make_settings):
+    cfg = make_settings(
+        BOT_MODE="webhook",
+        TELEGRAM_BOT_TOKEN="123456:TESTTOKEN",
+        TELEGRAM_WEBHOOK_URL="",
+        RENDER_EXTERNAL_URL="https://lotto-bot.onrender.com",
+        ALLOWED_SMS_SENDERS="127, something, +251911223344",
+    )
+    assert cfg.TELEGRAM_WEBHOOK_URL == "https://lotto-bot.onrender.com"
+    assert cfg.ALLOWED_SMS_SENDERS == ["127", "something", "+251911223344"]
