@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+frontend/node_modules/
+frontend/.vite/
+frontend/tsconfig.tsbuildinfo
+app/static_dist/
