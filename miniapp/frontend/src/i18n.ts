@@ -55,6 +55,11 @@ const dict = {
     mineLegend: "Yours",
     reservedLegend: "Held (10m)",
     soldLegend: "Sold",
+    manualClose: "Manual",
+    manualCloseFull: "Manual Close",
+    closeModeLabel: "CLOSE MODE",
+    timerEndedBanner: "Selection timer ended (00:00). Room is now closed for draw.",
+    roomClosedBanner: "Selection is closed. Awaiting admin draw results.",
   },
   am: {
     appName: "ሸገር እቁብ",
@@ -110,6 +115,11 @@ const dict = {
     mineLegend: "የእርስዎ",
     reservedLegend: "የተያዘ (10ደ)",
     soldLegend: "ተሽጧል",
+    manualClose: "በአስተዳዳሪ",
+    manualCloseFull: "በአስተዳዳሪ የሚዘጋ",
+    closeModeLabel: "መዝጊያ",
+    timerEndedBanner: "የምርጫ ሰዓት አልቋል (00:00)። ክፍሉ ለእጣ ተዘግቷል።",
+    roomClosedBanner: "ምርጫ ተዘግቷል። የእጣ ውጤት ይጠበቃል።",
   },
 } as const;
 

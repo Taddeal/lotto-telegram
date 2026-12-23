@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -161,16 +161,20 @@ class PrizeTierInput(BaseModel):
 class CreateRoomRequest(BaseModel):
     title: str
     category_tag: str = "Zema"
-    capacity: int = 50
+    capacity: int
     stake_minor: Optional[int] = None
     stake_etb: Optional[str | int | float] = None
-    prize_tiers: list[PrizeTierInput]
-    max_picks_per_user: Optional[int] = 3
-    duration_minutes: Optional[int] = 30
+    total_prize_minor: Optional[int] = None
+    total_prize_etb: Optional[str | int | float] = None
+    prize_tiers: Optional[list[PrizeTierInput]] = None
+    max_picks_per_user: int
+    close_mode: Optional[Literal["manual", "timer"]] = None
+    duration_minutes: Optional[int] = None
     open_immediately: bool = False
 
 
 class OpenRoomRequest(BaseModel):
+    close_mode: Optional[Literal["manual", "timer"]] = None
     duration_minutes: Optional[int] = None
 
 
@@ -938,22 +942,38 @@ def api_admin_create_room(
     request: Request,
     admin_id: int = Depends(resolve_admin_actor_id),
 ) -> dict[str, Any]:
-    """Create a room with fixed winner prize tiers."""
+    """Create a room requiring capacity, ticket price, max picks, total prize, and close mode (default manual)."""
     _, session_factory = _deps(request)
     try:
-        stake_minor = (
-            payload.stake_minor
-            if payload.stake_minor is not None
-            else parse_major_to_minor(payload.stake_etb or "")
-        )
-        tiers = []
-        for t in payload.prize_tiers:
-            amt = (
-                t.amount_minor
-                if t.amount_minor is not None
-                else parse_major_to_minor(t.amount_etb or "")
-            )
-            tiers.append({"rank": t.rank, "amount_minor": amt})
+        if payload.stake_minor is not None:
+            stake_minor = payload.stake_minor
+        elif payload.stake_etb is not None and str(payload.stake_etb).strip() != "":
+            stake_minor = parse_major_to_minor(payload.stake_etb)
+        else:
+            raise ValidationError("Ticket price is required and must be > 0.")
+
+        total_prize_minor: Optional[int] = None
+        if payload.total_prize_minor is not None:
+            total_prize_minor = payload.total_prize_minor
+        elif (
+            payload.total_prize_etb is not None
+            and str(payload.total_prize_etb).strip() != ""
+        ):
+            total_prize_minor = parse_major_to_minor(payload.total_prize_etb)
+
+        tiers: Optional[list[dict[str, int]]] = None
+        if payload.prize_tiers:
+            tiers = []
+            for t in payload.prize_tiers:
+                if t.amount_minor is not None:
+                    amt = t.amount_minor
+                elif t.amount_etb is not None and str(t.amount_etb).strip() != "":
+                    amt = parse_major_to_minor(t.amount_etb)
+                else:
+                    raise ValidationError(
+                        f"Prize amount for Rank #{t.rank} cannot be empty."
+                    )
+                tiers.append({"rank": t.rank, "amount_minor": amt})
 
         with session_factory() as session:
             with write_transaction(session):
@@ -964,7 +984,9 @@ def api_admin_create_room(
                     capacity=payload.capacity,
                     stake_minor=stake_minor,
                     prize_tiers=tiers,
+                    total_prize_minor=total_prize_minor,
                     max_picks_per_user=payload.max_picks_per_user,
+                    close_mode=payload.close_mode,
                     duration_minutes=payload.duration_minutes,
                     created_by_telegram_id=admin_id,
                     open_immediately=payload.open_immediately,
@@ -981,7 +1003,7 @@ def api_admin_open_room(
     request: Request,
     admin_id: int = Depends(resolve_admin_actor_id),
 ) -> dict[str, Any]:
-    """Start/open a room for number selection."""
+    """Start/open a room for number selection (manual or timed)."""
     _, session_factory = _deps(request)
     try:
         with session_factory() as session:
@@ -990,6 +1012,7 @@ def api_admin_open_room(
                     session,
                     room_id=room_id,
                     admin_telegram_id=admin_id,
+                    close_mode=payload.close_mode,
                     duration_minutes=payload.duration_minutes,
                 )
                 return _enrich_room_payload(serialize_room(session, room))

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Play, Zap } from "lucide-react";
 import { ApiError, apiFetch } from "../api";
 import { formatBr, t } from "../i18n";
@@ -30,10 +30,15 @@ export function RoomDetailView({
   const [shortfallMinor, setShortfallMinor] = useState<number | null>(null);
   const [showVideo, setShowVideo] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const expiredSyncDoneRef = useRef<number | null>(null);
 
   useEffect(() => {
     setRoom(initialRoom);
   }, [initialRoom]);
+
+  useEffect(() => {
+    expiredSyncDoneRef.current = null;
+  }, [room.id, room.selection_ends_at]);
 
   useEffect(() => {
     const tId = setInterval(() => setNowMs(Date.now()), 1000);
@@ -57,12 +62,29 @@ export function RoomDetailView({
   const selectedSet = new Set(selected);
 
   const liveSeconds =
-    room.status === "open" && room.selection_ends_at
+    room.close_mode === "timer" && room.status === "open" && room.selection_ends_at
       ? Math.max(0, Math.floor((new Date(room.selection_ends_at).getTime() - nowMs) / 1000))
-      : room.seconds_remaining;
+      : null;
+
+  const timerExpired =
+    room.close_mode === "timer" && room.status === "open" && liveSeconds === 0;
+  const effectiveStatus = timerExpired ? "closed" : room.status;
+
+  useEffect(() => {
+    if (!timerExpired || expiredSyncDoneRef.current === room.id) return;
+    expiredSyncDoneRef.current = room.id;
+    setSelected([]);
+    apiFetch<Room>(`/api/rooms/${room.id}`)
+      .then((fresh) => setRoom(fresh))
+      .catch(() => undefined);
+  }, [timerExpired, room.id]);
 
   const progressPct =
-    room.duration_minutes && liveSeconds !== null
+    effectiveStatus !== "open"
+      ? 0
+      : room.close_mode === "manual"
+      ? 100
+      : room.duration_minutes && liveSeconds !== null
       ? Math.min(100, Math.max(5, Math.round((liveSeconds / (room.duration_minutes * 60)) * 100)))
       : 100;
 
@@ -72,7 +94,7 @@ export function RoomDetailView({
       : room.capacity;
 
   const toggleNumber = (num: number) => {
-    if (room.status !== "open" || soldSet.has(num) || reservedSet.has(num)) return;
+    if (effectiveStatus !== "open" || soldSet.has(num) || reservedSet.has(num)) return;
     window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.("light");
     setFeedback(null);
     setShortfallMinor(null);
@@ -88,7 +110,7 @@ export function RoomDetailView({
   };
 
   const handleRandomPick = () => {
-    if (room.status !== "open") return;
+    if (effectiveStatus !== "open") return;
     const available: number[] = [];
     for (let n = 1; n <= room.capacity; n++) {
       if (!soldSet.has(n) && !reservedSet.has(n) && !selectedSet.has(n)) {
@@ -156,10 +178,16 @@ export function RoomDetailView({
 
         <div className="mt-3 flex items-start justify-between gap-2">
           <div>
-            <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-              {room.status === "open"
+            <span
+              className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                effectiveStatus === "open"
+                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                  : "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
+              }`}
+            >
+              {effectiveStatus === "open"
                 ? t(lang, "selectionOpen")
-                : room.status === "closed"
+                : effectiveStatus === "closed"
                 ? t(lang, "selectionClosed")
                 : t(lang, "drawnLabel")}
             </span>
@@ -170,10 +198,20 @@ export function RoomDetailView({
 
           <div className="rounded-xl bg-slate-100 px-3 py-2 text-right dark:bg-slate-800">
             <div className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
-              {t(lang, "selectionEnds")}
+              {effectiveStatus !== "open"
+                ? "STATUS"
+                : room.close_mode === "manual"
+                ? t(lang, "closeModeLabel")
+                : t(lang, "selectionEnds")}
             </div>
             <div className="text-lg font-extrabold text-slate-900 dark:text-white">
-              {formatCountdown(liveSeconds)}
+              {effectiveStatus !== "open"
+                ? effectiveStatus === "closed"
+                  ? "00:00 • CLOSED"
+                  : "DRAWN"
+                : room.close_mode === "manual"
+                ? t(lang, "manualCloseFull")
+                : formatCountdown(liveSeconds, "timer")}
             </div>
           </div>
         </div>
@@ -211,6 +249,14 @@ export function RoomDetailView({
             </div>
           </div>
         </div>
+
+        {effectiveStatus === "closed" && !room.draw && (
+          <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            {room.close_mode === "timer"
+              ? t(lang, "timerEndedBanner")
+              : t(lang, "roomClosedBanner")}
+          </div>
+        )}
 
         {room.draw && (
           <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-900 dark:bg-emerald-950/40">
@@ -253,7 +299,7 @@ export function RoomDetailView({
               {formatBr(room.stake_minor)} each
             </p>
           </div>
-          {room.status === "open" && (
+          {effectiveStatus === "open" && (
             <button
               onClick={handleRandomPick}
               className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-3 py-1.5 text-xs font-bold text-white shadow active:scale-95"
@@ -310,7 +356,7 @@ export function RoomDetailView({
             return (
               <button
                 key={num}
-                disabled={room.status !== "open" || isSold || isReserved}
+                disabled={effectiveStatus !== "open" || isSold || isReserved}
                 onClick={() => toggleNumber(num)}
                 className={`rounded-xl border py-2.5 text-sm font-extrabold transition ${cls}`}
               >
@@ -349,7 +395,7 @@ export function RoomDetailView({
           </div>
         )}
 
-        {selected.length > 0 && room.status === "open" && (
+        {selected.length > 0 && effectiveStatus === "open" && (
           <div className="mt-4 flex items-center justify-between rounded-xl bg-slate-900 p-3 text-white dark:bg-slate-800">
             <div>
               <div className="text-[11px] text-slate-300">

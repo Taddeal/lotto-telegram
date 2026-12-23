@@ -13,16 +13,21 @@ export function AdminView({ overview, onRefresh }: Props) {
   const [section, setSection] = useState<"rooms" | "phone" | "finance" | "draw">("rooms");
   const [msg, setMsg] = useState<string | null>(null);
 
-  // Create room form
+  // Create room form (all 4 ticket metrics must be explicitly entered; close mode defaults to manual)
   const [title, setTitle] = useState("");
   const [categoryTag, setCategoryTag] = useState("Zema");
-  const [capacity, setCapacity] = useState("50");
-  const [stakeEtb, setStakeEtb] = useState("10");
-  const [prize1, setPrize1] = useState("250");
-  const [prize2, setPrize2] = useState("150");
-  const [maxPicks, setMaxPicks] = useState("3");
-  const [durationMin, setDurationMin] = useState("30");
+  const [capacity, setCapacity] = useState("");
+  const [stakeEtb, setStakeEtb] = useState("");
+  const [maxPicks, setMaxPicks] = useState("");
+  const [totalPrizeEtb, setTotalPrizeEtb] = useState("");
+  const [splitWinners, setSplitWinners] = useState(false);
+  const [tierAmts, setTierAmts] = useState<string[]>(["", ""]);
+  const [closeMode, setCloseMode] = useState<"manual" | "timer">("manual");
+  const [durationMin, setDurationMin] = useState("");
   const [openNow, setOpenNow] = useState(true);
+
+  // Per-room reopen minutes overrides
+  const [reopenMins, setReopenMins] = useState<Record<number, string>>({});
 
   // Phone reservation form
   const [resRoomId, setResRoomId] = useState("");
@@ -33,8 +38,7 @@ export function AdminView({ overview, onRefresh }: Props) {
 
   // Draw & Video form
   const [drawRoomId, setDrawRoomId] = useState("");
-  const [winRank1, setWinRank1] = useState("");
-  const [winRank2, setWinRank2] = useState("");
+  const [winNumbers, setWinNumbers] = useState<Record<number, string>>({});
   const [videoUrl, setVideoUrl] = useState("");
   const [videoFile, setVideoFile] = useState<File | null>(null);
 
@@ -51,32 +55,103 @@ export function AdminView({ overview, onRefresh }: Props) {
     }
   };
 
+  const openRooms = (overview?.rooms || []).filter((r) => r.status === "open");
+  const undrawnRooms = (overview?.rooms || []).filter((r) => r.status !== "drawn");
+  const effectiveResRoomId = openRooms.some((r) => String(r.id) === resRoomId)
+    ? resRoomId
+    : String(openRooms[0]?.id || "");
+  const effectiveDrawRoomId = undrawnRooms.some((r) => String(r.id) === drawRoomId)
+    ? drawRoomId
+    : String(undrawnRooms[0]?.id || "");
+  const selectedDrawRoom =
+    undrawnRooms.find((r) => String(r.id) === effectiveDrawRoomId) || null;
+
+  const capNum = Number(capacity);
+  const stakeNum = Number(stakeEtb);
+  const maxPickNum = Number(maxPicks);
+  const totalPrizeNum = Number(totalPrizeEtb);
+  const durationNum = Number(durationMin);
+
+  const tierSum = tierAmts.reduce((acc, v) => acc + (Number(v) || 0), 0);
+  const splitValid =
+    !splitWinners ||
+    (tierAmts.length >= 2 &&
+      tierAmts.every((v) => v.trim() !== "" && Number(v) > 0) &&
+      Math.round(tierSum * 100) === Math.round(totalPrizeNum * 100));
+
+  const createFormError = (() => {
+    if (!title.trim()) return null;
+    if (!capacity.trim() || !Number.isInteger(capNum) || capNum < 1) {
+      return "Enter Available Numbers (>= 1).";
+    }
+    if (!stakeEtb.trim() || isNaN(stakeNum) || stakeNum <= 0) {
+      return "Enter Ticket Price (> 0 Br).";
+    }
+    if (!maxPicks.trim() || !Number.isInteger(maxPickNum) || maxPickNum < 1) {
+      return "Enter Maximum Pick per user (>= 1).";
+    }
+    if (maxPickNum > capNum) {
+      return `Maximum Pick (${maxPickNum}) cannot exceed Available Numbers (${capNum}).`;
+    }
+    if (!totalPrizeEtb.trim() || isNaN(totalPrizeNum) || totalPrizeNum <= 0) {
+      return "Enter Total Prize (> 0 Br).";
+    }
+    if (splitWinners && !splitValid) {
+      return `Winner rank prizes (${tierSum} Br) must equal Total Prize (${totalPrizeNum} Br).`;
+    }
+    if (closeMode === "timer" && (!durationMin.trim() || !Number.isInteger(durationNum) || durationNum < 1)) {
+      return "Enter Selection Time in minutes (>= 1) for Timed mode.";
+    }
+    return null;
+  })();
+
+  const canCreateRoom =
+    Boolean(title.trim()) &&
+    capacity.trim() !== "" &&
+    stakeEtb.trim() !== "" &&
+    maxPicks.trim() !== "" &&
+    totalPrizeEtb.trim() !== "" &&
+    (closeMode === "manual" || durationMin.trim() !== "") &&
+    createFormError === null;
+
   const handleCreateRoom = () =>
     runAction(async () => {
-      const tiers = [{ rank: 1, amount_etb: prize1 }];
-      if (prize2.trim() && Number(prize2) > 0) {
-        tiers.push({ rank: 2, amount_etb: prize2 });
+      if (!canCreateRoom) {
+        throw new Error(createFormError || "Please fill in all required ticket settings.");
       }
+      const tiersPayload = splitWinners
+        ? tierAmts.map((amt, idx) => ({ rank: idx + 1, amount_etb: amt.trim() }))
+        : undefined;
       await apiFetch("/api/admin/rooms", {
         method: "POST",
         body: JSON.stringify({
-          title,
-          category_tag: categoryTag,
-          capacity: Number(capacity),
-          stake_etb: stakeEtb,
-          prize_tiers: tiers,
-          max_picks_per_user: maxPicks.trim() ? Number(maxPicks) : null,
-          duration_minutes: durationMin.trim() ? Number(durationMin) : null,
+          title: title.trim(),
+          category_tag: categoryTag.trim() || "Zema",
+          capacity: capNum,
+          stake_etb: stakeEtb.trim(),
+          total_prize_etb: totalPrizeEtb.trim(),
+          ...(tiersPayload ? { prize_tiers: tiersPayload } : {}),
+          max_picks_per_user: maxPickNum,
+          close_mode: closeMode,
+          duration_minutes: closeMode === "timer" ? durationNum : null,
           open_immediately: openNow,
         }),
       });
       setTitle("");
+      setCapacity("");
+      setStakeEtb("");
+      setMaxPicks("");
+      setTotalPrizeEtb("");
+      setSplitWinners(false);
+      setTierAmts(["", ""]);
+      setCloseMode("manual");
+      setDurationMin("");
       setMsg("Room created!");
     });
 
   const handleCreatePhoneRes = () =>
     runAction(async () => {
-      const roomId = Number(resRoomId || overview?.rooms[0]?.id);
+      const roomId = Number(effectiveResRoomId);
       const nums = resNumbers
         .split(",")
         .map((s) => Number(s.trim()))
@@ -102,12 +177,14 @@ export function AdminView({ overview, onRefresh }: Props) {
 
   const handleDrawSubmit = () =>
     runAction(async () => {
-      const roomId = Number(drawRoomId || overview?.rooms[0]?.id);
-      const assignments = [{ rank: 1, ticket_number: Number(winRank1) }];
-      if (winRank2.trim()) {
-        assignments.push({ rank: 2, ticket_number: Number(winRank2) });
+      if (!selectedDrawRoom) {
+        throw new Error("Select an undrawn room first.");
       }
-      await apiFetch(`/api/admin/rooms/${roomId}/draw`, {
+      const assignments = selectedDrawRoom.prize_tiers.map((tier) => ({
+        rank: tier.rank,
+        ticket_number: Number(winNumbers[tier.rank]),
+      }));
+      await apiFetch(`/api/admin/rooms/${selectedDrawRoom.id}/draw`, {
         method: "POST",
         body: JSON.stringify({
           winning_assignments: assignments,
@@ -117,13 +194,12 @@ export function AdminView({ overview, onRefresh }: Props) {
       if (videoFile) {
         const fd = new FormData();
         fd.append("file", videoFile);
-        await apiFetch(`/api/admin/rooms/${roomId}/video-upload`, {
+        await apiFetch(`/api/admin/rooms/${selectedDrawRoom.id}/video-upload`, {
           method: "POST",
           body: fd,
         });
       }
-      setWinRank1("");
-      setWinRank2("");
+      setWinNumbers({});
       setVideoUrl("");
       setVideoFile(null);
       setMsg("Draw published and winners credited/flagged!");
@@ -168,77 +244,232 @@ export function AdminView({ overview, onRefresh }: Props) {
 
       {section === "rooms" && (
         <div className="space-y-4">
-          <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
             <h3 className="flex items-center gap-1.5 text-sm font-extrabold">
-              <Plus className="h-4 w-4 text-emerald-600" /> Create Room / Round
+              <Plus className="h-4 w-4 text-emerald-600" /> Create Room / Ticket
             </h3>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Room title (e.g. Quick 50 Jar)"
-                className="col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-              <input
-                value={categoryTag}
-                onChange={(e) => setCategoryTag(e.target.value)}
-                placeholder="Tag (Zema / Lalibela)"
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-              <input
-                value={capacity}
-                onChange={(e) => setCapacity(e.target.value)}
-                placeholder="Capacity (50)"
-                type="number"
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-              <input
-                value={stakeEtb}
-                onChange={(e) => setStakeEtb(e.target.value)}
-                placeholder="Stake Br (10)"
-                type="number"
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-              <input
-                value={durationMin}
-                onChange={(e) => setDurationMin(e.target.value)}
-                placeholder="Timer min (30)"
-                type="number"
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-              <input
-                value={prize1}
-                onChange={(e) => setPrize1(e.target.value)}
-                placeholder="1st Prize Br (250)"
-                type="number"
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-              <input
-                value={prize2}
-                onChange={(e) => setPrize2(e.target.value)}
-                placeholder="2nd Prize Br (optional)"
-                type="number"
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-              <input
-                value={maxPicks}
-                onChange={(e) => setMaxPicks(e.target.value)}
-                placeholder="Max picks/user (3)"
-                type="number"
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-              <label className="flex items-center gap-2 px-1 font-semibold">
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <label className="col-span-2 block">
+                <span className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Room / Ticket Title *
+                </span>
+                <input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Quick 50 Jar"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Category Tag
+                </span>
+                <input
+                  value={categoryTag}
+                  onChange={(e) => setCategoryTag(e.target.value)}
+                  placeholder="Zema / Lalibela"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Available Numbers (1–N) *
+                </span>
+                <input
+                  value={capacity}
+                  onChange={(e) => setCapacity(e.target.value)}
+                  placeholder="e.g. 50"
+                  type="number"
+                  min={1}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Ticket Price (Br) *
+                </span>
+                <input
+                  value={stakeEtb}
+                  onChange={(e) => setStakeEtb(e.target.value)}
+                  placeholder="e.g. 20"
+                  type="number"
+                  min={1}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Maximum Pick / User *
+                </span>
+                <input
+                  value={maxPicks}
+                  onChange={(e) => setMaxPicks(e.target.value)}
+                  placeholder="e.g. 3"
+                  type="number"
+                  min={1}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+
+              <label className="col-span-2 block">
+                <span className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Total Prize (Br) *
+                </span>
+                <input
+                  value={totalPrizeEtb}
+                  onChange={(e) => setTotalPrizeEtb(e.target.value)}
+                  placeholder="e.g. 500"
+                  type="number"
+                  min={1}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+
+              <div className="col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-800/60">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    {splitWinners
+                      ? `Multi-Winner Split (${tierSum} / ${totalPrizeNum || 0} Br)`
+                      : `Winner Payout: 1 Winner gets ${totalPrizeEtb ? `${totalPrizeEtb} Br` : "Total Prize"}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSplitWinners((v) => !v)}
+                    className="rounded-lg bg-slate-200 px-2 py-1 text-[10px] font-bold text-slate-800 dark:bg-slate-700 dark:text-slate-100"
+                  >
+                    {splitWinners ? "Use 1 Winner" : "+ Split Winners"}
+                  </button>
+                </div>
+
+                {splitWinners && (
+                  <div className="mt-2 space-y-1.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      {tierAmts.map((amt, idx) => (
+                        <div key={idx} className="flex items-center gap-1">
+                          <span className="w-12 shrink-0 text-[11px] font-bold text-slate-500">
+                            Rank #{idx + 1}
+                          </span>
+                          <input
+                            value={amt}
+                            onChange={(e) =>
+                              setTierAmts((prev) =>
+                                prev.map((v, i) => (i === idx ? e.target.value : v))
+                              )
+                            }
+                            placeholder="Br"
+                            type="number"
+                            min={1}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 dark:border-slate-600 dark:bg-slate-900"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTierAmts((prev) => [...prev, ""])}
+                        className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                      >
+                        + Add Rank
+                      </button>
+                      {tierAmts.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setTierAmts((prev) => prev.slice(0, -1))}
+                          className="rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800 dark:bg-rose-950 dark:text-rose-200"
+                        >
+                          - Remove Rank
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-800/60">
+                <span className="mb-1.5 block text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  Selection Close Mode
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCloseMode("manual");
+                      setDurationMin("");
+                    }}
+                    className={`rounded-lg py-1.5 text-[11px] font-bold ${
+                      closeMode === "manual"
+                        ? "bg-slate-900 text-white dark:bg-emerald-600"
+                        : "bg-white text-slate-600 dark:bg-slate-900 dark:text-slate-300"
+                    }`}
+                  >
+                    Manual (Default)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCloseMode("timer")}
+                    className={`rounded-lg py-1.5 text-[11px] font-bold ${
+                      closeMode === "timer"
+                        ? "bg-slate-900 text-white dark:bg-emerald-600"
+                        : "bg-white text-slate-600 dark:bg-slate-900 dark:text-slate-300"
+                    }`}
+                  >
+                    Timed (Minutes)
+                  </button>
+                </div>
+                {closeMode === "manual" ? (
+                  <p className="mt-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    Stays open until you click Close manually (or all numbers sell out).
+                  </p>
+                ) : (
+                  <div className="mt-2 space-y-1">
+                    <input
+                      value={durationMin}
+                      onChange={(e) => setDurationMin(e.target.value)}
+                      placeholder="Selection time in minutes (e.g. 30) *"
+                      type="number"
+                      min={1}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-600 dark:bg-slate-900"
+                    />
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      When countdown hits 00:00, selection auto-closes for draw (you can still Re-open if needed).
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <label className="col-span-2 flex items-center gap-2 px-1 font-semibold">
                 <input
                   type="checkbox"
                   checked={openNow}
                   onChange={(e) => setOpenNow(e.target.checked)}
                 />
-                Open immediately
+                Open immediately for players (uncheck to save as Draft)
               </label>
             </div>
+
+            {capNum > 0 && stakeNum > 0 && (
+              <div className="rounded-xl bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+                Summary: 1–{capNum} numbers • {stakeNum} Br/ticket • Max Pot{" "}
+                {(capNum * stakeNum).toLocaleString()} Br
+                {totalPrizeNum > 0 ? ` • Total Prize ${totalPrizeNum.toLocaleString()} Br` : ""}
+              </div>
+            )}
+
+            {createFormError && (
+              <div className="rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
+                {createFormError}
+              </div>
+            )}
+
             <button
               onClick={handleCreateRoom}
-              disabled={!title.trim()}
+              disabled={!canCreateRoom}
               className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white disabled:opacity-50"
             >
               Create Room
@@ -249,32 +480,24 @@ export function AdminView({ overview, onRefresh }: Props) {
             {(overview?.rooms || []).map((r) => (
               <div
                 key={r.id}
-                className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
+                className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
               >
-                <div>
-                  <div className="font-extrabold">
-                    #{r.id} {r.title} ({r.status.toUpperCase()})
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-extrabold">
+                      #{r.id} {r.title} ({r.status.toUpperCase()})
+                    </div>
+                    <div className="text-slate-500">
+                      1–{r.capacity} ({r.tickets_sold}/{r.capacity} sold) • Price{" "}
+                      {formatBr(r.stake_minor)} • Prize {formatBr(r.total_prize_minor)}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Max pick: {r.max_picks_per_user ?? "∞"} •{" "}
+                      {r.close_mode === "manual"
+                        ? "Manual close"
+                        : `Timer ${r.duration_minutes ?? 0}m`}
+                    </div>
                   </div>
-                  <div className="text-slate-500">
-                    {r.tickets_sold}/{r.capacity} sold • Stake {formatBr(r.stake_minor)}
-                  </div>
-                </div>
-                <div className="flex gap-1.5">
-                  {r.status !== "open" && r.status !== "drawn" && (
-                    <button
-                      onClick={() =>
-                        runAction(async () => {
-                          await apiFetch(`/api/admin/rooms/${r.id}/open`, {
-                            method: "POST",
-                            body: JSON.stringify({}),
-                          });
-                        })
-                      }
-                      className="rounded-lg bg-emerald-600 px-2.5 py-1 font-bold text-white"
-                    >
-                      Open
-                    </button>
-                  )}
                   {r.status === "open" && (
                     <button
                       onClick={() =>
@@ -290,6 +513,55 @@ export function AdminView({ overview, onRefresh }: Props) {
                     </button>
                   )}
                 </div>
+
+                {r.status !== "open" && r.status !== "drawn" && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <button
+                      onClick={() =>
+                        runAction(async () => {
+                          await apiFetch(`/api/admin/rooms/${r.id}/open`, {
+                            method: "POST",
+                            body: JSON.stringify({ close_mode: "manual" }),
+                          });
+                        })
+                      }
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 font-bold text-white"
+                    >
+                      {r.status === "closed" ? "Re-open (Manual)" : "Open (Manual)"}
+                    </button>
+                    <input
+                      value={
+                        reopenMins[r.id] ??
+                        (r.duration_minutes ? String(r.duration_minutes) : "15")
+                      }
+                      onChange={(e) =>
+                        setReopenMins({ ...reopenMins, [r.id]: e.target.value })
+                      }
+                      type="number"
+                      min={1}
+                      className="w-14 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-center dark:border-slate-700 dark:bg-slate-800"
+                    />
+                    <button
+                      onClick={() =>
+                        runAction(async () => {
+                          const mins = Number(
+                            reopenMins[r.id] ?? r.duration_minutes ?? "15"
+                          );
+                          await apiFetch(`/api/admin/rooms/${r.id}/open`, {
+                            method: "POST",
+                            body: JSON.stringify({
+                              close_mode: "timer",
+                              duration_minutes: mins,
+                            }),
+                          });
+                        })
+                      }
+                      className="rounded-lg bg-blue-600 px-2.5 py-1 font-bold text-white"
+                    >
+                      Open (Min)
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -303,17 +575,19 @@ export function AdminView({ overview, onRefresh }: Props) {
               <PhoneCall className="h-4 w-4 text-blue-600" /> Reserve Numbers for Phone Buyer
             </h3>
             <select
-              value={resRoomId || overview?.rooms[0]?.id || ""}
+              value={effectiveResRoomId}
               onChange={(e) => setResRoomId(e.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
             >
-              {(overview?.rooms || [])
-                .filter((r) => r.status === "open")
-                .map((r) => (
+              {openRooms.length === 0 ? (
+                <option value="">No open rooms available</option>
+              ) : (
+                openRooms.map((r) => (
                   <option key={r.id} value={r.id}>
                     #{r.id} {r.title}
                   </option>
-                ))}
+                ))
+              )}
             </select>
             <input
               value={resNumbers}
@@ -345,7 +619,7 @@ export function AdminView({ overview, onRefresh }: Props) {
             </label>
             <button
               onClick={handleCreatePhoneRes}
-              disabled={!resNumbers.trim() || !resBuyerName.trim()}
+              disabled={!effectiveResRoomId || !resNumbers.trim() || !resBuyerName.trim()}
               className="w-full rounded-xl bg-blue-600 py-2.5 font-bold text-white disabled:opacity-50"
             >
               Reserve Numbers
@@ -422,34 +696,44 @@ export function AdminView({ overview, onRefresh }: Props) {
               <Trophy className="h-4 w-4 text-amber-500" /> Enter Winning Numbers & Draw Video
             </h3>
             <select
-              value={drawRoomId || overview?.rooms[0]?.id || ""}
-              onChange={(e) => setDrawRoomId(e.target.value)}
+              value={effectiveDrawRoomId}
+              onChange={(e) => {
+                setDrawRoomId(e.target.value);
+                setWinNumbers({});
+              }}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
             >
-              {(overview?.rooms || [])
-                .filter((r) => r.status !== "drawn")
-                .map((r) => (
+              {undrawnRooms.length === 0 ? (
+                <option value="">No undrawn rooms</option>
+              ) : (
+                undrawnRooms.map((r) => (
                   <option key={r.id} value={r.id}>
-                    #{r.id} {r.title} ({r.tickets_sold} sold)
+                    #{r.id} {r.title} ({r.status.toUpperCase()} • {r.tickets_sold} sold)
                   </option>
-                ))}
+                ))
+              )}
             </select>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={winRank1}
-                onChange={(e) => setWinRank1(e.target.value)}
-                placeholder="Rank #1 Ticket #"
-                type="number"
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-              <input
-                value={winRank2}
-                onChange={(e) => setWinRank2(e.target.value)}
-                placeholder="Rank #2 Ticket # (if 2 winners)"
-                type="number"
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
+            {selectedDrawRoom && (
+              <div className="grid grid-cols-2 gap-2">
+                {selectedDrawRoom.prize_tiers.map((tier) => (
+                  <label key={tier.rank} className="block">
+                    <span className="mb-1 block text-[11px] font-bold text-slate-500">
+                      Rank #{tier.rank} ({formatBr(tier.amount_minor)})
+                    </span>
+                    <input
+                      value={winNumbers[tier.rank] ?? ""}
+                      onChange={(e) =>
+                        setWinNumbers({ ...winNumbers, [tier.rank]: e.target.value })
+                      }
+                      placeholder={`Rank #${tier.rank} Ticket #`}
+                      type="number"
+                      min={1}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
             <input
               value={videoUrl}
               onChange={(e) => setVideoUrl(e.target.value)}
@@ -467,7 +751,12 @@ export function AdminView({ overview, onRefresh }: Props) {
             </div>
             <button
               onClick={handleDrawSubmit}
-              disabled={!winRank1.trim()}
+              disabled={
+                !selectedDrawRoom ||
+                selectedDrawRoom.prize_tiers.some(
+                  (t) => !(winNumbers[t.rank] || "").trim()
+                )
+              }
               className="w-full rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 py-2.5 font-bold text-white disabled:opacity-50"
             >
               Publish Winning Number(s)

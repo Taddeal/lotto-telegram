@@ -146,30 +146,69 @@ def create_room(
     *,
     title: str,
     category_tag: str = "Zema",
-    capacity: int = 50,
+    capacity: int,
     stake_minor: int,
-    prize_tiers: list[dict[str, int]],
-    max_picks_per_user: Optional[int] = 3,
-    duration_minutes: Optional[int] = 30,
+    prize_tiers: Optional[list[dict[str, int]]] = None,
+    total_prize_minor: Optional[int] = None,
+    max_picks_per_user: Optional[int] = None,
+    close_mode: Optional[str] = None,
+    duration_minutes: Optional[int] = None,
     created_by_telegram_id: int,
     open_immediately: bool = False,
     now: Optional[datetime] = None,
 ) -> Room:
-    """Create a new Equb / lottery room with fixed rank prizes."""
+    """Create a new Equb / lottery room with fixed rank prizes and manual/timer close mode."""
     clean_title = title.strip()
     if not clean_title:
         raise ValidationError("Room title cannot be empty.")
     if capacity < 1:
-        raise ValidationError("Capacity must be >= 1.")
+        raise ValidationError("Available numbers (capacity) must be >= 1.")
     if stake_minor <= 0:
-        raise ValidationError("Ticket stake must be > 0.")
-    if max_picks_per_user is not None and max_picks_per_user < 1:
-        raise ValidationError("max_picks_per_user must be >= 1 or unlimited.")
-    if duration_minutes is not None and duration_minutes < 1:
-        raise ValidationError("duration_minutes must be >= 1.")
+        raise ValidationError("Ticket price must be > 0.")
+    if max_picks_per_user is None or max_picks_per_user < 1:
+        raise ValidationError("Maximum pick per user is required and must be >= 1.")
+    if max_picks_per_user > capacity:
+        raise ValidationError(
+            f"Maximum pick ({max_picks_per_user}) cannot exceed available numbers ({capacity})."
+        )
 
-    tiers = _validate_prize_tiers(prize_tiers)
-    total_prize_minor = sum(t["amount_minor"] for t in tiers)
+    eff_mode = (
+        close_mode
+        if close_mode is not None
+        else ("timer" if duration_minutes is not None else "manual")
+    ).strip().lower()
+    if eff_mode not in ("manual", "timer"):
+        raise ValidationError("close_mode must be 'manual' or 'timer'.")
+    if eff_mode == "manual":
+        if duration_minutes is not None:
+            raise ValidationError(
+                "duration_minutes must not be set when close_mode is 'manual'."
+            )
+        eff_duration: Optional[int] = None
+    else:
+        if duration_minutes is None or duration_minutes < 1:
+            raise ValidationError(
+                "Selection duration (minutes >= 1) is required when close_mode is 'timer'."
+            )
+        eff_duration = int(duration_minutes)
+
+    if prize_tiers:
+        tiers = _validate_prize_tiers(prize_tiers)
+        tiers_sum = sum(t["amount_minor"] for t in tiers)
+        if total_prize_minor is not None:
+            if total_prize_minor <= 0:
+                raise ValidationError("Total prize must be > 0.")
+            if tiers_sum != total_prize_minor:
+                raise ValidationError(
+                    f"Winner prize tiers total ({tiers_sum / 100:g} Br) must equal Total Prize ({total_prize_minor / 100:g} Br)."
+                )
+        resolved_total_prize = tiers_sum
+    else:
+        if total_prize_minor is None or total_prize_minor <= 0:
+            raise ValidationError("Total prize is required and must be > 0.")
+        resolved_total_prize = int(total_prize_minor)
+        tiers = [{"rank": 1, "amount_minor": resolved_total_prize}]
+
     next_round_num = (session.scalar(select(func.max(Room.round_number))) or 0) + 1
     current_time = now or utcnow()
 
@@ -184,12 +223,12 @@ def create_room(
         currency="ETB",
         max_picks_per_user=max_picks_per_user,
         prize_tiers_json=json.dumps(tiers),
-        total_prize_minor=total_prize_minor,
+        total_prize_minor=resolved_total_prize,
         status="open" if open_immediately else "draft",
-        duration_minutes=duration_minutes,
+        duration_minutes=eff_duration,
         selection_ends_at=(
-            current_time + timedelta(minutes=duration_minutes)
-            if open_immediately and duration_minutes is not None
+            current_time + timedelta(minutes=eff_duration)
+            if open_immediately and eff_duration is not None
             else None
         ),
         created_by_telegram_id=created_by_telegram_id,
@@ -208,7 +247,10 @@ def create_room(
             "round_code": room.round_code,
             "capacity": capacity,
             "stake_minor": stake_minor,
-            "total_prize_minor": total_prize_minor,
+            "max_picks_per_user": max_picks_per_user,
+            "total_prize_minor": resolved_total_prize,
+            "close_mode": eff_mode,
+            "duration_minutes": eff_duration,
             "status": room.status,
         },
     )
@@ -220,10 +262,11 @@ def open_room(
     *,
     room_id: int,
     admin_telegram_id: int,
+    close_mode: Optional[str] = None,
     duration_minutes: Optional[int] = None,
     now: Optional[datetime] = None,
 ) -> Room:
-    """Start/open a draft or un-drawn closed room."""
+    """Start/open a draft or un-drawn closed room in manual or timed close mode."""
     current_time = now or utcnow()
     room = lock_room(session, room_id)
     if room.status == "drawn":
@@ -231,17 +274,43 @@ def open_room(
     if room.tickets_sold >= room.capacity:
         raise RoomFullError(f"Room #{room.id} is already sold out.")
 
-    eff_duration = (
-        duration_minutes if duration_minutes is not None else room.duration_minutes
-    )
-    if eff_duration is not None and eff_duration < 1:
-        raise ValidationError("duration_minutes must be >= 1.")
+    if close_mode is not None:
+        eff_mode = close_mode.strip().lower()
+        if eff_mode not in ("manual", "timer"):
+            raise ValidationError("close_mode must be 'manual' or 'timer'.")
+        if eff_mode == "manual":
+            if duration_minutes is not None:
+                raise ValidationError(
+                    "duration_minutes must not be set when close_mode is 'manual'."
+                )
+            room.duration_minutes = None
+            room.selection_ends_at = None
+        else:
+            eff_duration = (
+                duration_minutes if duration_minutes is not None else room.duration_minutes
+            )
+            if eff_duration is None or eff_duration < 1:
+                raise ValidationError(
+                    "duration_minutes (>= 1) is required when opening in timer mode."
+                )
+            room.duration_minutes = int(eff_duration)
+            room.selection_ends_at = current_time + timedelta(minutes=int(eff_duration))
+    else:
+        eff_duration = (
+            duration_minutes if duration_minutes is not None else room.duration_minutes
+        )
+        if eff_duration is not None:
+            if eff_duration < 1:
+                raise ValidationError("duration_minutes must be >= 1.")
+            room.duration_minutes = int(eff_duration)
+            room.selection_ends_at = current_time + timedelta(minutes=int(eff_duration))
+        else:
+            room.duration_minutes = None
+            room.selection_ends_at = None
 
     room.status = "open"
+    room.closed_at = None
     room.opened_at = room.opened_at or current_time
-    if eff_duration is not None:
-        room.duration_minutes = eff_duration
-        room.selection_ends_at = current_time + timedelta(minutes=eff_duration)
 
     record_audit_event(
         session,
@@ -249,6 +318,10 @@ def open_room(
         actor_type="admin",
         actor_telegram_id=admin_telegram_id,
         room_id=room.id,
+        details={
+            "close_mode": "timer" if room.duration_minutes is not None else "manual",
+            "duration_minutes": room.duration_minutes,
+        },
     )
     session.flush()
     return room
@@ -674,6 +747,7 @@ def serialize_room(
         "total_prize_minor": room.total_prize_minor,
         "collected_pot_minor": room.tickets_sold * room.stake_minor,
         "status": room.status,
+        "close_mode": "timer" if room.duration_minutes is not None else "manual",
         "duration_minutes": room.duration_minutes,
         "selection_ends_at": ends_at,
         "seconds_remaining": seconds_remaining,
@@ -694,3 +768,34 @@ def serialize_room(
             else None
         ),
     }
+
+
+def close_expired_open_rooms(
+    session: Session, now: Optional[datetime] = None
+) -> list[dict[str, Any]]:
+    """Close any open timed rooms whose countdown reached 0 and return summaries."""
+    current_time = now or utcnow()
+    candidates = session.scalars(
+        select(Room).where(
+            Room.status == "open",
+            Room.selection_ends_at.is_not(None),
+        )
+    ).all()
+    closed_summaries: list[dict[str, Any]] = []
+    for candidate in candidates:
+        ends_at = ensure_utc(candidate.selection_ends_at)
+        if ends_at is not None and ends_at <= current_time:
+            locked = lock_room(session, candidate.id)
+            was_open = locked.status == "open"
+            sync_room_expirations(session, locked, now=current_time)
+            if was_open and locked.status == "closed":
+                closed_summaries.append(
+                    {
+                        "id": locked.id,
+                        "title": locked.title,
+                        "round_code": locked.round_code,
+                        "tickets_sold": locked.tickets_sold,
+                        "capacity": locked.capacity,
+                    }
+                )
+    return closed_summaries

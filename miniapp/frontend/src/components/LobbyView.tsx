@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clock, Play, Sparkles } from "lucide-react";
 import { formatBr, t } from "../i18n";
 import type { Lang, Room } from "../types";
@@ -10,8 +10,11 @@ interface Props {
   onRefresh: () => void;
 }
 
-export function formatCountdown(sec: number | null): string {
-  if (sec === null) return "OPEN";
+export function formatCountdown(
+  sec: number | null,
+  closeMode: "manual" | "timer" = "timer"
+): string {
+  if (closeMode === "manual" || sec === null) return "Manual";
   const hrs = Math.floor(sec / 3600);
   const mins = Math.floor((sec % 3600) / 60);
   const secs = sec % 60;
@@ -23,6 +26,7 @@ export function formatCountdown(sec: number | null): string {
 
 export function LobbyView({ lang, rooms, onSelectRoom, onRefresh }: Props) {
   const [tick, setTick] = useState(0);
+  const lastExpiredRefreshRef = useRef<number>(0);
 
   useEffect(() => {
     const id = setInterval(() => setTick((v) => v + 1), 1000);
@@ -30,10 +34,24 @@ export function LobbyView({ lang, rooms, onSelectRoom, onRefresh }: Props) {
   }, []);
 
   const getLiveSeconds = (r: Room): number | null => {
+    if (r.close_mode === "manual") return null;
     if (r.status !== "open" || !r.selection_ends_at) return r.seconds_remaining;
     const diff = Math.floor((new Date(r.selection_ends_at).getTime() - Date.now()) / 1000);
     return Math.max(0, diff);
   };
+
+  useEffect(() => {
+    const hasNewlyExpired = rooms.some((r) => {
+      if (r.status !== "open" || r.close_mode !== "timer" || !r.selection_ends_at) {
+        return false;
+      }
+      return new Date(r.selection_ends_at).getTime() <= Date.now();
+    });
+    if (hasNewlyExpired && Date.now() - lastExpiredRefreshRef.current > 4000) {
+      lastExpiredRefreshRef.current = Date.now();
+      onRefresh();
+    }
+  }, [tick, rooms, onRefresh]);
 
   void tick;
 
@@ -75,6 +93,9 @@ export function LobbyView({ lang, rooms, onSelectRoom, onRefresh }: Props) {
         <div className="space-y-4">
           {rooms.map((room) => {
             const liveSec = getLiveSeconds(room);
+            const timerExpired =
+              room.close_mode === "timer" && room.status === "open" && liveSec === 0;
+            const effectiveStatus = timerExpired ? "closed" : room.status;
             const tierLabel = room.prize_tiers
               .map((p) => `#${p.rank}: ${formatBr(p.amount_minor)}`)
               .join(" • ");
@@ -102,13 +123,35 @@ export function LobbyView({ lang, rooms, onSelectRoom, onRefresh }: Props) {
                       </div>
                     </div>
 
-                    <div className="flex flex-col items-end rounded-xl bg-emerald-50 px-3 py-1.5 text-right dark:bg-emerald-950/50">
-                      <span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
-                        {room.status}
+                    <div
+                      className={`flex flex-col items-end rounded-xl px-3 py-1.5 text-right ${
+                        effectiveStatus === "open"
+                          ? "bg-emerald-50 dark:bg-emerald-950/50"
+                          : "bg-amber-50 dark:bg-amber-950/50"
+                      }`}
+                    >
+                      <span
+                        className={`text-[10px] font-bold uppercase ${
+                          effectiveStatus === "open"
+                            ? "text-emerald-700 dark:text-emerald-300"
+                            : "text-amber-700 dark:text-amber-300"
+                        }`}
+                      >
+                        {effectiveStatus}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-sm font-extrabold text-emerald-800 dark:text-emerald-200">
+                      <span
+                        className={`inline-flex items-center gap-1 text-sm font-extrabold ${
+                          effectiveStatus === "open"
+                            ? "text-emerald-800 dark:text-emerald-200"
+                            : "text-amber-800 dark:text-amber-200"
+                        }`}
+                      >
                         <Clock className="h-3.5 w-3.5" />
-                        {room.status === "open" ? formatCountdown(liveSec) : room.round_code}
+                        {effectiveStatus === "open"
+                          ? room.close_mode === "manual"
+                            ? t(lang, "manualClose")
+                            : formatCountdown(liveSec, room.close_mode)
+                          : room.round_code}
                       </span>
                     </div>
                   </div>

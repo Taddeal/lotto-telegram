@@ -45,6 +45,7 @@ export interface Room {
   total_prize_minor: number;
   collected_pot_minor: number;
   status: "draft" | "open" | "closed" | "drawn";
+  close_mode: "manual" | "timer";
   duration_minutes: number | null;
   selection_ends_at: string | null;
   seconds_remaining: number | null;

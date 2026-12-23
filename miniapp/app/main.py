@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from telegram import Bot
@@ -19,7 +21,15 @@ from telegram.ext import Application
 from app.api.routes import router
 from app.bot.handlers import configure_bot_menu_button, register_bot_handlers
 from app.config import Settings, configure_logging, get_settings
-from app.database.connection import create_db_engine, create_session_factory, init_db
+from app.database.connection import (
+    create_db_engine,
+    create_session_factory,
+    init_db,
+    write_transaction,
+)
+from app.database.models import Room, utcnow
+from app.services.notifications import notify_room_timer_closed
+from app.services.rooms import lock_room, sync_room_expirations
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +42,32 @@ def bootstrap_database(settings: Settings) -> tuple[Engine, sessionmaker[Session
     init_db(engine)
     session_factory = create_session_factory(engine)
     return engine, session_factory
+
+
+def _tick_expired_rooms(session_factory: sessionmaker[Session]) -> list[dict[str, Any]]:
+    with session_factory() as session:
+        with write_transaction(session):
+            return close_expired_open_rooms(session)
+
+
+async def _room_expiration_watcher(
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    bot: Optional[Bot],
+) -> None:
+    while True:
+        await asyncio.sleep(15)
+        try:
+            closed_list = await asyncio.to_thread(_tick_expired_rooms, session_factory)
+            for item in closed_list:
+                await notify_room_timer_closed(bot, settings, item)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "Room expiration watcher tick failed",
+                extra={"context": {"error": str(exc)}},
+            )
 
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
@@ -49,6 +85,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         fastapi_app.state.outbound_bot = None
 
         bot_app: Optional[Application] = None
+        watcher_task: Optional[asyncio.Task[None]] = None
         if cfg.BOT_MODE in ("polling", "webhook"):
             bot_app = Application.builder().token(cfg.TELEGRAM_BOT_TOKEN).build()
             register_bot_handlers(
@@ -76,12 +113,19 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
             fastapi_app.state.bot_app = bot_app
             fastapi_app.state.outbound_bot = bot_app.bot
+            watcher_task = asyncio.create_task(
+                _room_expiration_watcher(session_factory, cfg, bot_app.bot)
+            )
         elif cfg.TELEGRAM_BOT_TOKEN:
             fastapi_app.state.outbound_bot = Bot(token=cfg.TELEGRAM_BOT_TOKEN)
 
         try:
             yield
         finally:
+            if watcher_task is not None:
+                watcher_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await watcher_task
             if bot_app is not None:
                 if bot_app.updater is not None and bot_app.updater.running:
                     await bot_app.updater.stop()

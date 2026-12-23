@@ -95,3 +95,20 @@ async def notify_draw_published(
         )
         for admin_id in settings.ADMIN_IDS:
             await safe_send(bot, admin_id, admin_msg)
+
+
+async def notify_room_timer_closed(
+    bot: Optional[Bot],
+    settings: Settings,
+    room_summary: dict[str, Any],
+) -> None:
+    """Notify admins when a timed room reaches 00:00 and auto-closes for draw."""
+    if bot is None or not settings.ADMIN_IDS:
+        return
+    msg = (
+        f"⏰ Selection Timer Ended — {room_summary['title']} ({room_summary['round_code']})\n"
+        f"Status: CLOSED ({room_summary['tickets_sold']}/{room_summary['capacity']} sold).\n"
+        "Open Admin in the Mini App to publish winning numbers or Re-open selection."
+    )
+    for admin_id in settings.ADMIN_IDS:
+        await safe_send(bot, admin_id, msg)
