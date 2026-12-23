@@ -63,3 +63,28 @@ export async function apiFetch<T>(
   }
   return data as T;
 }
+
+export async function apiFetchBlob(path: string): Promise<Blob> {
+  const headers = new Headers();
+  const initData = getInitData();
+  if (initData) {
+    headers.set("X-Telegram-Init-Data", initData);
+  }
+  const devId = localStorage.getItem("dev_tg_id");
+  if (!initData && devId) {
+    headers.set("X-Dev-Telegram-Id", devId);
+  }
+
+  const res = await fetch(path, { headers });
+  if (!res.ok) {
+    let detail = `Failed to load file (${res.status})`;
+    try {
+      const json = (await res.json()) as { detail?: string };
+      if (json.detail) detail = json.detail;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new ApiError(res.status, detail);
+  }
+  return res.blob();
+}

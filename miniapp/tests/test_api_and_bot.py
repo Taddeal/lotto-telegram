@@ -104,7 +104,25 @@ def test_full_miniapp_end_to_end_api_flow(make_settings):
         assert r_buy.json()["main_balance_minor"] == 5000
         assert r_buy.json()["purchased_numbers"] == [3]
 
-        # Admin uploads screenshot deposit & withdraws test
+        # Draft room stays out of /api/rooms even for admins
+        r_draft = client.post(
+            "/api/admin/rooms",
+            headers=admin_hdr,
+            json={
+                "title": "Draft Hidden Room",
+                "capacity": 10,
+                "stake_etb": "10",
+                "total_prize_etb": "50",
+                "max_picks_per_user": 2,
+                "open_immediately": False,
+            },
+        )
+        assert r_draft.status_code == 201
+        draft_id = r_draft.json()["id"]
+        assert all(r["id"] != draft_id for r in client.get("/api/rooms", headers=admin_hdr).json())
+        assert any(r["id"] == room_id for r in client.get("/api/rooms", headers=player_hdr).json())
+
+        # Player uploads screenshot deposit & admin views screenshot file inside Mini App API
         r_ss = client.post(
             "/api/wallet/deposits/screenshot",
             headers=player_hdr,
@@ -112,8 +130,18 @@ def test_full_miniapp_end_to_end_api_flow(make_settings):
             data={"expected_amount_etb": "50"},
         )
         assert r_ss.status_code == 200
+        overview_before = client.get("/api/admin/overview", headers=admin_hdr).json()
+        ss_dep = next(
+            d for d in overview_before["pending_deposits"] if d["deposit_code"] == r_ss.json()["deposit_code"]
+        )
+        assert ss_dep["has_screenshot"] is True
+        r_ss_img = client.get(f"/api/admin/deposits/{ss_dep['id']}/screenshot", headers=admin_hdr)
+        assert r_ss_img.status_code == 200
+        assert r_ss_img.content == b"fake-jpeg-bytes"
+        assert r_ss_img.headers["x-content-type-options"] == "nosniff"
+        assert client.get(f"/api/admin/deposits/{ss_dep['id']}/screenshot", headers=player_hdr).status_code == 403
 
-        # Admin draws #3 with YouTube link
+        # Admin draws #3 with YouTube link -> drawn room disappears from Game Lobby (/api/rooms)
         r_draw = client.post(
             f"/api/admin/rooms/{room_id}/draw",
             headers=admin_hdr,
@@ -123,6 +151,8 @@ def test_full_miniapp_end_to_end_api_flow(make_settings):
             },
         )
         assert r_draw.status_code == 200
+        assert all(r["id"] != room_id for r in client.get("/api/rooms", headers=player_hdr).json())
+        assert all(r["id"] != room_id for r in client.get("/api/rooms", headers=admin_hdr).json())
 
         # History shows WIN +500 Br and YouTube embed ID
         hist = client.get("/api/history", headers=player_hdr).json()

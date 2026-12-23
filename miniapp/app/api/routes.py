@@ -33,6 +33,7 @@ from app.database.connection import write_transaction
 from app.database.models import (
     AdminPhoneReservation,
     DepositRequest,
+    DepositScreenshot,
     Draw,
     Room,
     SmsTransaction,
@@ -273,29 +274,51 @@ def api_me(request: Request) -> dict[str, Any]:
     }
 
 
+_SAFE_IMAGE_TYPES = frozenset(
+    {"image/jpeg", "image/png", "image/webp", "image/gif"}
+)
+
+
+def _resolve_safe_image_mime(raw: bytes, declared: Optional[str]) -> str:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    cleaned = (declared or "").split(";")[0].strip().lower()
+    if cleaned == "image/jpg":
+        return "image/jpeg"
+    if cleaned in _SAFE_IMAGE_TYPES:
+        return cleaned
+    return "image/jpeg"
+
+
 @router.get("/api/rooms")
 def api_list_rooms(request: Request) -> list[dict[str, Any]]:
-    """List open, closed, and drawn rooms (plus draft rooms for admins)."""
-    settings, session_factory = _deps(request)
+    """List active Game Lobby rooms (open first, then closed awaiting draw); excludes draft and drawn."""
+    _, session_factory = _deps(request)
     user = resolve_authenticated_user(request)
     assert user is not None
-    is_admin = user.telegram_user_id in settings.ADMIN_IDS
-    statuses = ("draft", "open", "closed", "drawn") if is_admin else ("open", "closed", "drawn")
 
     with session_factory() as session:
         with write_transaction(session):
             rooms = session.scalars(
                 select(Room)
-                .where(Room.status.in_(statuses))
+                .where(Room.status.in_(("open", "closed")))
                 .order_by(Room.id.desc())
                 .limit(50)
             ).all()
-            return [
+            payloads = [
                 _enrich_room_payload(
                     serialize_room(session, r, viewer_user_id=user.id)
                 )
                 for r in rooms
             ]
+            payloads.sort(key=lambda item: (0 if item["status"] == "open" else 1, -item["id"]))
+            return payloads
 
 
 @router.get("/api/rooms/{room_id}")
@@ -603,6 +626,7 @@ async def api_upload_deposit_screenshot(
 
     outbound_bot = getattr(request.app.state, "outbound_bot", None)
     tg_file_id = f"miniapp_upload:{secrets.token_hex(6)}"
+    safe_mime = _resolve_safe_image_mime(file_bytes, file.content_type)
 
     try:
         with session_factory() as session:
@@ -611,6 +635,8 @@ async def api_upload_deposit_screenshot(
                     session,
                     user_id=user.id,
                     screenshot_file_id=tg_file_id,
+                    screenshot_bytes=file_bytes,
+                    screenshot_content_type=safe_mime,
                     expected_amount_minor=expected_minor,
                     caption=caption,
                     claimed_tx_ref=claimed_tx_ref,
@@ -824,6 +850,18 @@ def api_admin_overview(
                 else {}
             )
             rooms_by_id = {r.id: r for r in rooms}
+            dep_ids = [d.id for d in pending_deps]
+            screenshot_dep_ids = (
+                set(
+                    session.scalars(
+                        select(DepositScreenshot.deposit_id).where(
+                            DepositScreenshot.deposit_id.in_(dep_ids)
+                        )
+                    ).all()
+                )
+                if dep_ids
+                else set()
+            )
 
             return {
                 "rooms": room_payloads,
@@ -835,6 +873,12 @@ def api_admin_overview(
                         "status": d.status,
                         "expected_amount_minor": d.expected_amount_minor,
                         "claimed_tx_ref": d.claimed_tx_ref,
+                        "screenshot_caption": d.screenshot_caption,
+                        "has_screenshot": (d.id in screenshot_dep_ids)
+                        or bool(
+                            d.screenshot_file_id
+                            and not d.screenshot_file_id.startswith("miniapp_upload:")
+                        ),
                         "user_phone": (
                             users_by_id[d.user_id].phone_number
                             if d.user_id in users_by_id
@@ -1298,6 +1342,60 @@ def api_admin_mark_offline_paid(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except InvalidStateError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/api/admin/deposits/{deposit_id}/screenshot")
+async def api_admin_get_deposit_screenshot(
+    deposit_id: int,
+    request: Request,
+    _admin_id: int = Depends(resolve_admin_actor_id),
+) -> Response:
+    """Serve uploaded deposit receipt screenshot image directly to admin inside Mini App."""
+    _, session_factory = _deps(request)
+    with session_factory() as session:
+        dep = session.scalar(
+            select(DepositRequest).where(DepositRequest.id == deposit_id)
+        )
+        if dep is None:
+            raise HTTPException(
+                status_code=404, detail=f"Deposit #{deposit_id} not found."
+            )
+        ss = session.scalar(
+            select(DepositScreenshot).where(DepositScreenshot.deposit_id == deposit_id)
+        )
+        if ss is not None:
+            media_type = _resolve_safe_image_mime(ss.image_bytes, ss.content_type)
+            return Response(
+                content=ss.image_bytes,
+                media_type=media_type,
+                headers={
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "private, max-age=300",
+                },
+            )
+        tg_file_id = dep.screenshot_file_id
+
+    if tg_file_id and not tg_file_id.startswith("miniapp_upload:"):
+        outbound_bot = getattr(request.app.state, "outbound_bot", None)
+        if outbound_bot is None:
+            raise HTTPException(
+                status_code=503, detail="Telegram bot client unavailable."
+            )
+        tg_file = await outbound_bot.get_file(tg_file_id)
+        data = bytes(await tg_file.download_as_bytearray())
+        media_type = _resolve_safe_image_mime(data, None)
+        return Response(
+            content=data,
+            media_type=media_type,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, max-age=300",
+            },
+        )
+
+    raise HTTPException(
+        status_code=404, detail="No screenshot image stored for this deposit."
+    )
 
 
 @router.post("/api/admin/deposits/{deposit_id}/approve")

@@ -141,6 +141,8 @@ export interface AdminOverview {
     status: string;
     expected_amount_minor: number | null;
     claimed_tx_ref: string | null;
+    screenshot_caption: string | null;
+    has_screenshot: boolean;
     user_phone: string | null;
     username: string | null;
     created_at: string;

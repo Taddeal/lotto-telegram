@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { Check, PhoneCall, Plus, RefreshCw, Trophy, Video, X } from "lucide-react";
-import { apiFetch } from "../api";
+import { useEffect, useState } from "react";
+import { Check, Eye, PhoneCall, Plus, RefreshCw, Trophy, Video, X } from "lucide-react";
+import { apiFetch, apiFetchBlob } from "../api";
 import { formatBr } from "../i18n";
 import type { AdminOverview } from "../types";
 
@@ -42,8 +42,41 @@ export function AdminView({ overview, onRefresh }: Props) {
   const [videoUrl, setVideoUrl] = useState("");
   const [videoFile, setVideoFile] = useState<File | null>(null);
 
-  // Manual deposit approval inputs
+  // Manual deposit approval & screenshot preview
   const [depAmts, setDepAmts] = useState<Record<number, string>>({});
+  const [previewDep, setPreviewDep] = useState<AdminOverview["pending_deposits"][number] | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const closePreview = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+    setPreviewDep(null);
+  };
+
+  const openScreenshotPreview = async (dep: AdminOverview["pending_deposits"][number]) => {
+    setMsg(null);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+    setPreviewDep(dep);
+    setPreviewLoading(true);
+    try {
+      const blob = await apiFetchBlob(`/api/admin/deposits/${dep.id}/screenshot`);
+      const objUrl = URL.createObjectURL(blob);
+      setPreviewUrl(objUrl);
+    } catch (err) {
+      setPreviewDep(null);
+      setMsg(err instanceof Error ? err.message : "Failed to load screenshot");
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
 
   const runAction = async (fn: () => Promise<void>) => {
     setMsg(null);
@@ -804,62 +837,82 @@ export function AdminView({ overview, onRefresh }: Props) {
         <div className="space-y-4 text-xs">
           <div className="space-y-2">
             <h4 className="font-extrabold">Pending Deposits</h4>
-            {(overview?.pending_deposits || []).map((d) => (
-              <div
-                key={d.id}
-                className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
-              >
-                <div className="font-extrabold">
-                  {d.deposit_code} • @{d.username || "user"} ({d.user_phone || "-"})
+            {(overview?.pending_deposits || []).map((d) => {
+              const effectiveAmt =
+                depAmts[d.id] ??
+                (d.expected_amount_minor ? String(d.expected_amount_minor / 100) : "");
+              return (
+                <div
+                  key={d.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-extrabold">
+                        {d.deposit_code} • @{d.username || "user"} ({d.user_phone || "-"})
+                      </div>
+                      <div className="text-slate-500">
+                        Method: {d.method} • Tx: {d.claimed_tx_ref || "-"} • Expected:{" "}
+                        {d.expected_amount_minor ? formatBr(d.expected_amount_minor) : "-"}
+                      </div>
+                      {d.screenshot_caption && (
+                        <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                          Note: {d.screenshot_caption}
+                        </div>
+                      )}
+                    </div>
+                    {d.has_screenshot && (
+                      <button
+                        type="button"
+                        onClick={() => openScreenshotPreview(d)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-xs"
+                      >
+                        <Eye className="h-3.5 w-3.5" /> View Photo
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-2 flex items-center gap-2">
+                    <input
+                      value={effectiveAmt}
+                      onChange={(e) => setDepAmts({ ...depAmts, [d.id]: e.target.value })}
+                      placeholder="Amount Br"
+                      type="number"
+                      min={1}
+                      className="w-28 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-800"
+                    />
+                    <button
+                      disabled={!effectiveAmt.trim() || Number(effectiveAmt) <= 0}
+                      onClick={() =>
+                        runAction(() =>
+                          apiFetch(`/api/admin/deposits/${d.id}/approve`, {
+                            method: "POST",
+                            body: JSON.stringify({
+                              amount_etb: effectiveAmt.trim(),
+                            }),
+                          }).then(() => undefined)
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-bold text-white disabled:opacity-50"
+                    >
+                      <Check className="h-3.5 w-3.5" /> Approve
+                    </button>
+                    <button
+                      onClick={() =>
+                        runAction(() =>
+                          apiFetch(`/api/admin/deposits/${d.id}/reject`, {
+                            method: "POST",
+                            body: JSON.stringify({}),
+                          }).then(() => undefined)
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white"
+                    >
+                      <X className="h-3.5 w-3.5" /> Reject
+                    </button>
+                  </div>
                 </div>
-                <div className="text-slate-500">
-                  Method: {d.method} • Tx: {d.claimed_tx_ref || "-"} • Expected:{" "}
-                  {d.expected_amount_minor ? formatBr(d.expected_amount_minor) : "-"}
-                </div>
-                <div className="mt-2 flex items-center gap-2">
-                  <input
-                    value={
-                      depAmts[d.id] ??
-                      (d.expected_amount_minor ? String(d.expected_amount_minor / 100) : "")
-                    }
-                    onChange={(e) => setDepAmts({ ...depAmts, [d.id]: e.target.value })}
-                    placeholder="Amount Br"
-                    type="number"
-                    className="w-28 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-800"
-                  />
-                  <button
-                    onClick={() =>
-                      runAction(() =>
-                        apiFetch(`/api/admin/deposits/${d.id}/approve`, {
-                          method: "POST",
-                          body: JSON.stringify({
-                            amount_etb:
-                              depAmts[d.id] ||
-                              String((d.expected_amount_minor || 0) / 100),
-                          }),
-                        }).then(() => undefined)
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-bold text-white"
-                  >
-                    <Check className="h-3.5 w-3.5" /> Approve
-                  </button>
-                  <button
-                    onClick={() =>
-                      runAction(() =>
-                        apiFetch(`/api/admin/deposits/${d.id}/reject`, {
-                          method: "POST",
-                          body: JSON.stringify({}),
-                        }).then(() => undefined)
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white"
-                  >
-                    <X className="h-3.5 w-3.5" /> Reject
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="space-y-2">
@@ -907,6 +960,51 @@ export function AdminView({ overview, onRefresh }: Props) {
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {previewDep && (
+        <div
+          onClick={closePreview}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  {previewDep.deposit_code} Receipt
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  @{previewDep.username || "user"} • Tx: {previewDep.claimed_tx_ref || "-"} • Expected:{" "}
+                  {previewDep.expected_amount_minor
+                    ? formatBr(previewDep.expected_amount_minor)
+                    : "-"}
+                </p>
+              </div>
+              <button
+                onClick={closePreview}
+                className="rounded-full p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex max-h-[70vh] items-center justify-center overflow-auto bg-slate-950 p-2">
+              {previewLoading ? (
+                <div className="py-12 text-xs font-semibold text-slate-300">
+                  Loading screenshot...
+                </div>
+              ) : previewUrl ? (
+                <img
+                  src={previewUrl}
+                  alt={`Deposit ${previewDep.deposit_code}`}
+                  className="max-h-[65vh] w-auto rounded-lg object-contain"
+                />
+              ) : null}
+            </div>
           </div>
         </div>
       )}

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.database.models import (
     DepositRequest,
+    DepositScreenshot,
     SmsTransaction,
     User,
     WalletLedgerTx,
@@ -230,6 +231,8 @@ def create_screenshot_deposit(
     *,
     user_id: int,
     screenshot_file_id: str,
+    screenshot_bytes: Optional[bytes] = None,
+    screenshot_content_type: str = "image/jpeg",
     expected_amount_minor: Optional[int] = None,
     caption: Optional[str] = None,
     claimed_tx_ref: Optional[str] = None,
@@ -271,6 +274,16 @@ def create_screenshot_deposit(
     )
     session.add(dep)
     session.flush()
+    if screenshot_bytes:
+        session.add(
+            DepositScreenshot(
+                deposit_id=dep.id,
+                content_type=screenshot_content_type,
+                image_bytes=screenshot_bytes,
+                created_at=current_time,
+            )
+        )
+        session.flush()
     record_audit_event(
         session,
         event_type="deposit_screenshot_submitted",

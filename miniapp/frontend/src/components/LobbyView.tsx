@@ -55,6 +55,8 @@ export function LobbyView({ lang, rooms, onSelectRoom, onRefresh }: Props) {
 
   void tick;
 
+  const activeRooms = rooms.filter((r) => r.status === "open" || r.status === "closed");
+
   return (
     <div className="space-y-4 pb-24">
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-teal-900 to-emerald-800 p-4 text-white shadow-lg">
@@ -85,13 +87,13 @@ export function LobbyView({ lang, rooms, onSelectRoom, onRefresh }: Props) {
         </button>
       </div>
 
-      {rooms.length === 0 ? (
+      {activeRooms.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
           No rooms available right now. Check back soon!
         </div>
       ) : (
         <div className="space-y-4">
-          {rooms.map((room) => {
+          {activeRooms.map((room) => {
             const liveSec = getLiveSeconds(room);
             const timerExpired =
               room.close_mode === "timer" && room.status === "open" && liveSec === 0;

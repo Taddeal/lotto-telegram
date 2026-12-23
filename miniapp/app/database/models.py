@@ -14,6 +14,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -464,4 +465,26 @@ class AuditEvent(Base):
     details_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False, index=True
+    )
+
+
+class DepositScreenshot(Base):
+    """Binary image bytes stored for admin review inside Mini App & offline fallback."""
+
+    __tablename__ = "ma_deposit_screenshots"
+
+    id: Mapped[int] = mapped_column(PK_INT, primary_key=True, autoincrement=True)
+    deposit_id: Mapped[int] = mapped_column(
+        PK_INT,
+        ForeignKey("ma_deposit_requests.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+    content_type: Mapped[str] = mapped_column(
+        String(64), default="image/jpeg", nullable=False
+    )
+    image_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
     )
