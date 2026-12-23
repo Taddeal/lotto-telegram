@@ -30,6 +30,7 @@ def test_full_miniapp_end_to_end_api_flow(make_settings):
 
         assert client.get("/ping").status_code == 200
         assert client.get("/health").status_code == 200
+        assert client.head("/").status_code == 200
         spa_res = client.get("/")
         assert spa_res.status_code == 200
         assert "Sheger Equb Mini App" in spa_res.text
@@ -189,3 +190,27 @@ async def test_bot_phone_gate_and_admin_video_handler(
     )
     await admin_video_handler(upd_vid, ctx)
     assert "Video attached" in vid_msg.reply_text.call_args.args[0]
+
+
+def test_shared_v1_database_does_not_collide_with_miniapp_tables(make_settings):
+    from sqlalchemy import text
+    from app.database.connection import create_db_engine, init_db
+    from app.main import create_app
+
+    cfg = make_settings()
+    engine = create_db_engine(cfg.DATABASE_URL)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, telegram_user_id BIGINT UNIQUE)"
+            )
+        )
+    init_db(engine)
+    engine.dispose()
+
+    with TestClient(create_app(cfg)) as client:
+        me = client.get(
+            "/api/me", headers={"X-Telegram-Init-Data": build_init_data(8881)}
+        )
+        assert me.status_code == 200
+        assert me.json()["main_balance_minor"] == 0

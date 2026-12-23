@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -92,6 +92,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     fastapi_app = FastAPI(title=cfg.APP_NAME, lifespan=lifespan)
     fastapi_app.include_router(router)
 
+    @fastapi_app.get("/favicon.ico")
+    def favicon():
+        return Response(status_code=204)
+
     if STATIC_DIST_DIR.exists():
         assets_dir = STATIC_DIST_DIR / "assets"
         if assets_dir.exists():
@@ -99,12 +103,19 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 "/assets", StaticFiles(directory=str(assets_dir)), name="assets"
             )
 
-        @fastapi_app.get("/")
+        @fastapi_app.api_route("/", methods=["GET", "HEAD"])
         def serve_spa_root():
             index_file = STATIC_DIST_DIR / "index.html"
             if not index_file.exists():
                 raise HTTPException(status_code=404, detail="Mini App bundle missing.")
             return FileResponse(str(index_file))
+    else:
+        @fastapi_app.api_route("/", methods=["GET", "HEAD"])
+        def serve_missing_spa():
+            return HTMLResponse(
+                "<h3>Sheger Equb Mini App bundle not built yet.</h3>",
+                status_code=503,
+            )
 
     return fastapi_app
 

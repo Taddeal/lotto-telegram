@@ -312,6 +312,17 @@ async def configure_bot_menu_button(application: Application, settings: Settings
             logger.warning("Could not set chat menu button: %s", exc)
 
 
+async def _bot_error_handler(
+    update: object, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Log unhandled bot handler exceptions cleanly."""
+    logger.error(
+        "Unhandled Telegram bot update error",
+        exc_info=context.error,
+        extra={"context": {"has_update": update is not None}},
+    )
+
+
 def register_bot_handlers(
     application: Application,
     *,
@@ -322,6 +333,7 @@ def register_bot_handlers(
     application.bot_data["session_factory"] = session_factory
     application.bot_data["settings"] = settings
 
+    application.add_error_handler(_bot_error_handler)
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("phone", phone_command))
     application.add_handler(CommandHandler("help", help_command))

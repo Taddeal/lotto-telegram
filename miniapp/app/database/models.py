@@ -44,13 +44,13 @@ class Base(DeclarativeBase):
 class User(Base):
     """Telegram user profile, verified phone, and wallet balance."""
 
-    __tablename__ = "users"
+    __tablename__ = "ma_users"
     __table_args__ = (
         CheckConstraint(
-            "main_balance_minor >= 0", name="ck_user_main_balance_nonneg"
+            "main_balance_minor >= 0", name="ck_ma_user_main_balance_nonneg"
         ),
         CheckConstraint(
-            "reserved_balance_minor >= 0", name="ck_user_reserved_balance_nonneg"
+            "reserved_balance_minor >= 0", name="ck_ma_user_reserved_balance_nonneg"
         ),
     )
 
@@ -82,23 +82,23 @@ class User(Base):
 class WalletLedgerTx(Base):
     """Immutable audit trail of every wallet credit, debit, lock, and unlock."""
 
-    __tablename__ = "wallet_ledger_txs"
+    __tablename__ = "ma_wallet_ledger_txs"
     __table_args__ = (
-        CheckConstraint("amount_minor > 0", name="ck_wallet_tx_amount_positive"),
+        CheckConstraint("amount_minor > 0", name="ck_ma_wallet_tx_amount_positive"),
         CheckConstraint(
             "tx_type IN ('deposit_sms', 'deposit_manual', 'ticket_purchase', 'prize_win', "
             "'withdrawal_hold', 'withdrawal_paid', 'withdrawal_rejected')",
-            name="ck_wallet_tx_type_valid",
+            name="ck_ma_wallet_tx_type_valid",
         ),
         CheckConstraint(
             "direction IN ('credit', 'debit', 'lock', 'unlock')",
-            name="ck_wallet_tx_direction_valid",
+            name="ck_ma_wallet_tx_direction_valid",
         ),
     )
 
     id: Mapped[int] = mapped_column(PK_INT, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(
-        PK_INT, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+        PK_INT, ForeignKey("ma_users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     tx_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     direction: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -115,19 +115,19 @@ class WalletLedgerTx(Base):
 class DepositRequest(Base):
     """User wallet deposit claim via Telebirr Tx ID or screenshot fallback."""
 
-    __tablename__ = "deposit_requests"
+    __tablename__ = "ma_deposit_requests"
     __table_args__ = (
         CheckConstraint(
             "expected_amount_minor IS NULL OR expected_amount_minor > 0",
-            name="ck_deposit_expected_positive",
+            name="ck_ma_deposit_expected_positive",
         ),
         CheckConstraint(
             "credited_amount_minor IS NULL OR credited_amount_minor > 0",
-            name="ck_deposit_credited_positive",
+            name="ck_ma_deposit_credited_positive",
         ),
         CheckConstraint(
             "status IN ('pending_tx', 'pending_admin_review', 'approved', 'rejected')",
-            name="ck_deposit_status_valid",
+            name="ck_ma_deposit_status_valid",
         ),
     )
 
@@ -136,7 +136,7 @@ class DepositRequest(Base):
         String(32), unique=True, nullable=False, index=True
     )
     user_id: Mapped[int] = mapped_column(
-        PK_INT, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+        PK_INT, ForeignKey("ma_users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     expected_amount_minor: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     credited_amount_minor: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -171,12 +171,12 @@ class DepositRequest(Base):
 class WithdrawalRequest(Base):
     """User request to withdraw wallet funds to their verified Telebirr phone."""
 
-    __tablename__ = "withdrawal_requests"
+    __tablename__ = "ma_withdrawal_requests"
     __table_args__ = (
-        CheckConstraint("amount_minor > 0", name="ck_withdrawal_amount_positive"),
+        CheckConstraint("amount_minor > 0", name="ck_ma_withdrawal_amount_positive"),
         CheckConstraint(
             "status IN ('pending', 'paid', 'rejected')",
-            name="ck_withdrawal_status_valid",
+            name="ck_ma_withdrawal_status_valid",
         ),
     )
 
@@ -185,7 +185,7 @@ class WithdrawalRequest(Base):
         String(32), unique=True, nullable=False, index=True
     )
     user_id: Mapped[int] = mapped_column(
-        PK_INT, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+        PK_INT, ForeignKey("ma_users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     amount_minor: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String(8), default="ETB", nullable=False)
@@ -209,20 +209,20 @@ class WithdrawalRequest(Base):
 class Room(Base):
     """Equb / lottery room round with fixed prize tiers and optional selection timer."""
 
-    __tablename__ = "rooms"
+    __tablename__ = "ma_rooms"
     __table_args__ = (
-        CheckConstraint("capacity > 0", name="ck_room_capacity_positive"),
-        CheckConstraint("tickets_sold >= 0", name="ck_room_sold_nonneg"),
-        CheckConstraint("tickets_sold <= capacity", name="ck_room_sold_lte_capacity"),
-        CheckConstraint("stake_minor > 0", name="ck_room_stake_positive"),
-        CheckConstraint("total_prize_minor >= 0", name="ck_room_total_prize_nonneg"),
+        CheckConstraint("capacity > 0", name="ck_ma_room_capacity_positive"),
+        CheckConstraint("tickets_sold >= 0", name="ck_ma_room_sold_nonneg"),
+        CheckConstraint("tickets_sold <= capacity", name="ck_ma_room_sold_lte_capacity"),
+        CheckConstraint("stake_minor > 0", name="ck_ma_room_stake_positive"),
+        CheckConstraint("total_prize_minor >= 0", name="ck_ma_room_total_prize_nonneg"),
         CheckConstraint(
             "max_picks_per_user IS NULL OR max_picks_per_user > 0",
-            name="ck_room_max_picks_positive",
+            name="ck_ma_room_max_picks_positive",
         ),
         CheckConstraint(
             "status IN ('draft', 'open', 'closed', 'drawn')",
-            name="ck_room_status_valid",
+            name="ck_ma_room_status_valid",
         ),
     )
 
@@ -285,17 +285,17 @@ class Room(Base):
 class AdminPhoneReservation(Base):
     """Admin-managed offline phone reservation (immediate accepted OR 10-min unaccepted hold)."""
 
-    __tablename__ = "admin_phone_reservations"
+    __tablename__ = "ma_admin_phone_reservations"
     __table_args__ = (
         CheckConstraint(
             "status IN ('pending_payment', 'accepted', 'expired', 'released')",
-            name="ck_phone_res_status_valid",
+            name="ck_ma_phone_res_status_valid",
         ),
     )
 
     id: Mapped[int] = mapped_column(PK_INT, primary_key=True, autoincrement=True)
     room_id: Mapped[int] = mapped_column(
-        PK_INT, ForeignKey("rooms.id", ondelete="RESTRICT"), nullable=False, index=True
+        PK_INT, ForeignKey("ma_rooms.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     reservation_code: Mapped[str] = mapped_column(
         String(32), unique=True, nullable=False, index=True
@@ -304,7 +304,7 @@ class AdminPhoneReservation(Base):
     buyer_name: Mapped[str] = mapped_column(String(128), nullable=False)
     buyer_phone: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     linked_user_id: Mapped[Optional[int]] = mapped_column(
-        PK_INT, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        PK_INT, ForeignKey("ma_users.id", ondelete="SET NULL"), nullable=True
     )
     status: Mapped[str] = mapped_column(
         String(24), default="pending_payment", nullable=False, index=True
@@ -334,30 +334,30 @@ class AdminPhoneReservation(Base):
 class Ticket(Base):
     """Issued ticket (wallet-purchased or admin phone accepted)."""
 
-    __tablename__ = "tickets"
+    __tablename__ = "ma_tickets"
     __table_args__ = (
-        UniqueConstraint("room_id", "ticket_number", name="uq_room_ticket_number"),
-        CheckConstraint("ticket_number > 0", name="ck_ticket_number_positive"),
-        CheckConstraint("stake_minor >= 0", name="ck_ticket_stake_nonneg"),
-        CheckConstraint("source IN ('wallet', 'admin_phone')", name="ck_ticket_source"),
-        CheckConstraint("status IN ('active', 'won', 'lost')", name="ck_ticket_status"),
+        UniqueConstraint("room_id", "ticket_number", name="uq_ma_room_ticket_number"),
+        CheckConstraint("ticket_number > 0", name="ck_ma_ticket_number_positive"),
+        CheckConstraint("stake_minor >= 0", name="ck_ma_ticket_stake_nonneg"),
+        CheckConstraint("source IN ('wallet', 'admin_phone')", name="ck_ma_ticket_source"),
+        CheckConstraint("status IN ('active', 'won', 'lost')", name="ck_ma_ticket_status"),
         CheckConstraint(
             "payout_status IN ('none', 'credited_wallet', 'offline_payout_needed', 'offline_paid')",
-            name="ck_ticket_payout_status",
+            name="ck_ma_ticket_payout_status",
         ),
-        Index("ix_tickets_room_user", "room_id", "user_id"),
+        Index("ix_ma_tickets_room_user", "room_id", "user_id"),
     )
 
     id: Mapped[int] = mapped_column(PK_INT, primary_key=True, autoincrement=True)
     room_id: Mapped[int] = mapped_column(
-        PK_INT, ForeignKey("rooms.id", ondelete="RESTRICT"), nullable=False
+        PK_INT, ForeignKey("ma_rooms.id", ondelete="RESTRICT"), nullable=False
     )
     user_id: Mapped[Optional[int]] = mapped_column(
-        PK_INT, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+        PK_INT, ForeignKey("ma_users.id", ondelete="RESTRICT"), nullable=True
     )
     phone_reservation_id: Mapped[Optional[int]] = mapped_column(
         PK_INT,
-        ForeignKey("admin_phone_reservations.id", ondelete="SET NULL"),
+        ForeignKey("ma_admin_phone_reservations.id", ondelete="SET NULL"),
         nullable=True,
     )
     ticket_number: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -377,12 +377,12 @@ class Ticket(Base):
 class Draw(Base):
     """Admin-recorded draw outcome and video evidence metadata for a room."""
 
-    __tablename__ = "draws"
+    __tablename__ = "ma_draws"
 
     id: Mapped[int] = mapped_column(PK_INT, primary_key=True, autoincrement=True)
     room_id: Mapped[int] = mapped_column(
         PK_INT,
-        ForeignKey("rooms.id", ondelete="RESTRICT"),
+        ForeignKey("ma_rooms.id", ondelete="RESTRICT"),
         unique=True,
         nullable=False,
     )
@@ -405,12 +405,12 @@ class Draw(Base):
 class SmsTransaction(Base):
     """Deduplicated parsed Telebirr 127 credit SMS forwarded for wallet deposits."""
 
-    __tablename__ = "sms_transactions"
+    __tablename__ = "ma_sms_transactions"
     __table_args__ = (
-        CheckConstraint("amount_minor > 0", name="ck_sms_amount_positive"),
+        CheckConstraint("amount_minor > 0", name="ck_ma_sms_amount_positive"),
         CheckConstraint(
             "status IN ('matched', 'unmatched', 'ambiguous', 'manually_resolved')",
-            name="ck_sms_status_valid",
+            name="ck_ma_sms_status_valid",
         ),
     )
 
@@ -433,10 +433,10 @@ class SmsTransaction(Base):
     raw_text_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     matched_deposit_id: Mapped[Optional[int]] = mapped_column(
-        PK_INT, ForeignKey("deposit_requests.id", ondelete="SET NULL"), nullable=True
+        PK_INT, ForeignKey("ma_deposit_requests.id", ondelete="SET NULL"), nullable=True
     )
     matched_user_id: Mapped[Optional[int]] = mapped_column(
-        PK_INT, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        PK_INT, ForeignKey("ma_users.id", ondelete="SET NULL"), nullable=True
     )
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -450,7 +450,7 @@ class SmsTransaction(Base):
 class AuditEvent(Base):
     """Append-only security and operational audit log."""
 
-    __tablename__ = "audit_events"
+    __tablename__ = "ma_audit_events"
 
     id: Mapped[int] = mapped_column(PK_INT, primary_key=True, autoincrement=True)
     event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
@@ -459,7 +459,7 @@ class AuditEvent(Base):
     )
     actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
     room_id: Mapped[Optional[int]] = mapped_column(
-        PK_INT, ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
+        PK_INT, ForeignKey("ma_rooms.id", ondelete="SET NULL"), nullable=True
     )
     details_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
